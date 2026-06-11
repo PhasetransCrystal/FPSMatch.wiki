@@ -1,213 +1,301 @@
 # 扩展指南
 
-本文按常见扩展目标说明如何接入 FPSMatch。
+本文说明 FPSMatch 中最常用的扩展方式。每一节只讲一种扩展点：它解决什么问题、什么时候该用、最小写法是什么。
 
 ## 新增玩法地图
 
-自定义玩法地图的主入口是 `BaseMap`。
+当你要做一个新的游戏模式时，应继承 `BaseMap`。`BaseMap` 负责对局的通用流程，你只需要补充玩法规则。
 
-### 必须实现
+### 什么时候覆盖 `tick()`
 
-| 方法 | 作用 |
-| --- | --- |
-| `getGameType()` | 返回地图类型 ID，必须和注册事件中的类型一致 |
-| `victoryGoal()` | 每 tick 检查胜利条件 |
-
-### 常用覆盖点
-
-| 方法 | 作用 |
-| --- | --- |
-| `tick()` | 地图每 tick 逻辑 |
-| `syncToClient()` | 同步 HUD、计分板、地图状态等客户端数据 |
-| `start()` | 启动对局 |
-| `startNewRound()` | 回合制玩法的新回合入口 |
-| `handleDeath(DeathContext context)` | 处理玩家死亡和击杀数据 |
-| `cleanupMap()` | 清理投掷物、掉落物、临时方块或实体 |
-| `reset()` | 重置地图状态 |
-| `resolveDeathItem(ServerPlayer attacker, DamageSource source)` | 自定义死亡武器解析 |
-
-### 注册类型
+`tick()` 适合写每 tick 都要检查的玩法逻辑，例如倒计时、区域检测、目标状态刷新。不要在这里写客户端专用代码，因为它运行在地图服务端逻辑中。
 
 ```java
-@SubscribeEvent
-public static void onMapRegister(RegisterFPSMapEvent event) {
-    event.registerGameType("my_mode", MyModeMap::new);
+@Override
+public void tick() {
+    // 每 tick 检查一次自定义状态。
+    // victoryGoal() 适合判断是否结束，tick() 适合更新过程状态。
 }
 ```
 
-`RegisterFPSMapEvent` 在服务端启动时发布。注册后的类型可被 `/fpsm map create` 使用。
+### 什么时候覆盖 `syncToClient()`
+
+`syncToClient()` 适合同步 HUD、计分板或地图状态。它会在 `mapTick()` 流程中被调用。
+
+```java
+@Override
+public void syncToClient() {
+    // 在这里发送自定义 S2C packet，或者同步地图/队伍能力数据。
+}
+```
+
+### 什么时候覆盖 `handleDeath()`
+
+当死亡会影响计分、回合、复活或胜负时，覆盖 `handleDeath(DeathContext context)`。
+
+```java
+@Override
+public void handleDeath(DeathContext context) {
+    super.handleDeath(context);
+
+    // 攻击者可能为空，处理前先判断。
+    context.getAttackerOptional().ifPresent(attacker -> {
+        ServerTeam team = this.getMapTeams().getTeamByPlayer(attacker);
+        team.setScores(team.getScores() + 1);
+    });
+}
+```
 
 ## 新增地图能力
 
-地图能力适合承载可以复用的地图级功能，例如结束后传送、爆破模式状态、地图级投票、区域规则等。
+地图能力用于“挂在整张地图上”的功能。它适合处理结束传送、地图投票、全局目标、地图级状态同步等逻辑。
 
-实现一个 `MapCapability` 子类，然后注册到 `FPSMCapabilityManager`。
+最小地图能力：
 
 ```java
-public class MyMapCapability extends MapCapability {
-    public MyMapCapability(BaseMap map) {
+public class RoundTimerCapability extends MapCapability {
+    private int ticksLeft = 20 * 120;
+
+    public RoundTimerCapability(BaseMap map) {
         super(map);
     }
 
-    public static void register() {
-        FPSMCapabilityManager.register(
-                FPSMCapabilityManager.CapabilityType.MAP,
-                MyMapCapability.class,
-                MyMapCapability::new
-        );
+    @Override
+    public void tick() {
+        // map 是当前能力所属地图。
+        if (ticksLeft > 0) {
+            ticksLeft--;
+        }
     }
 }
 ```
 
-如果能力需要默认挂载到每个地图，可让 factory 的 `isOriginal()` 返回 `true`。
+注册能力：
+
+```java
+FPSMCapabilityManager.register(
+        FPSMCapabilityManager.CapabilityType.MAP,
+        RoundTimerCapability.class,
+        RoundTimerCapability::new
+);
+```
+
+把能力挂到地图上有两种方式：
+
+- 构造 `BaseMap` 时传入能力列表。
+- 在能力工厂中把它声明为 original capability，让 FPSMatch 创建地图时自动加入。
 
 ## 新增队伍能力
 
-队伍能力适合承载队伍级功能，例如出生点、商店、暂停、开局装备、经济补偿、换边限制等。
+队伍能力用于“挂在某个队伍上”的功能。它适合处理出生点、商店、队伍经济、换边限制、队伍暂停等逻辑。
+
+最小队伍能力：
 
 ```java
-public class MyTeamCapability extends TeamCapability {
-    public MyTeamCapability(BaseTeam team) {
+public class TeamMoneyCapability extends TeamCapability {
+    private int bonusMoney;
+
+    public TeamMoneyCapability(BaseTeam team) {
         super(team);
     }
 
-    public static void register() {
-        FPSMCapabilityManager.register(
-                FPSMCapabilityManager.CapabilityType.TEAM,
-                MyTeamCapability.class,
-                MyTeamCapability::new
-        );
+    public void addBonusMoney(int value) {
+        // team 是当前能力所属队伍。
+        bonusMoney += value;
     }
 }
 ```
 
-把能力挂到队伍数据：
+注册能力：
 
 ```java
-this.addTeam(TeamData.of("red", 5, List.of(MyTeamCapability.class)));
+FPSMCapabilityManager.register(
+        FPSMCapabilityManager.CapabilityType.TEAM,
+        TeamMoneyCapability.class,
+        TeamMoneyCapability::new
+);
+```
+
+给队伍添加能力：
+
+```java
+this.addTeam(TeamData.of("red", 5, List.of(TeamMoneyCapability.class)));
 ```
 
 ## 能力生命周期
 
-| 方法 | 调用时机 |
-| --- | --- |
-| `init()` | 能力加入 holder 时 |
-| `tick()` | holder 每 tick 更新时 |
-| `reset()` | holder 重置时 |
-| `destroy()` | 能力移除或销毁时 |
-| `isImmutable()` | 返回 `true` 可阻止从 CapabilityMap 移除 |
+能力有四个常用生命周期方法。
+
+### `init()`
+
+能力加入 holder 后调用。适合初始化缓存、注册临时数据或执行一次性同步。
+
+### `tick()`
+
+holder 每 tick 更新时调用。地图能力跟随地图 tick，队伍能力跟随队伍 tick。
+
+### `reset()`
+
+地图或队伍重置时调用。适合清空回合内状态，例如计时器、临时积分、临时标记。
+
+### `destroy()`
+
+能力被移除或 holder 销毁时调用。适合释放外部引用或关闭临时资源。
 
 ## 能力同步
 
-实现 `FPSMCapability.CapabilitySynchronizable` 可同步整个能力：
+如果能力需要把完整状态从服务端同步到客户端，实现 `FPSMCapability.CapabilitySynchronizable`。
 
-| 方法 | 说明 |
-| --- | --- |
-| `isDirty()` | 返回是否需要同步 |
-| `writeToBuf(FriendlyByteBuf buf)` | 写入网络数据 |
-| `readFromBuf(FriendlyByteBuf buf)` | 从网络数据恢复 |
+```java
+public class SyncedFlagCapability extends MapCapability implements FPSMCapability.CapabilitySynchronizable {
+    private boolean dirty;
+    private boolean enabled;
 
-实现 `FPSMCapability.DataSynchronizable` 可提供自定义同步入口：
+    public SyncedFlagCapability(BaseMap map) {
+        super(map);
+    }
 
-| 方法 | 说明 |
-| --- | --- |
-| `sync()` | 同步给默认目标 |
-| `sync(Player player)` | 同步给指定玩家 |
+    @Override
+    public boolean isDirty() {
+        // 返回 true 时才需要同步。
+        return dirty;
+    }
+
+    @Override
+    public void writeToBuf(FriendlyByteBuf buf) {
+        buf.writeBoolean(enabled);
+        dirty = false;
+    }
+
+    @Override
+    public void readFromBuf(FriendlyByteBuf buf) {
+        enabled = buf.readBoolean();
+    }
+}
+```
+
+如果能力只想提供自定义同步入口，实现 `FPSMCapability.DataSynchronizable`，然后在 `sync()` 或 `sync(Player player)` 中发送自己的 packet。
 
 ## 能力持久化
 
-实现 `FPSMCapability.Savable<T>` 可让能力数据以 `Codec<T>` 编码为 JSON。
+实现 `FPSMCapability.Savable<T>` 后，能力可以把自己的状态写入 JSON。`codec()` 决定数据如何编码，`read()` 把运行时状态导出为可保存值，`write(T value)` 把保存值写回运行时状态。
 
-| 方法 | 说明 |
-| --- | --- |
-| `getName()` | 存档字段名 |
-| `codec()` | 数据 Codec |
-| `write(T value)` | 写入运行时状态 |
-| `read()` | 读取运行时状态 |
+```java
+public class SavedCounterCapability extends MapCapability implements FPSMCapability.Savable<Integer> {
+    private int counter;
 
-## 新增能力命令
+    public SavedCounterCapability(BaseMap map) {
+        super(map);
+    }
 
-能力 factory 可返回 `FPSMCapability.Factory.Command`。FPSMatch 会自动把命令挂到地图或队伍的 `capability` 分支。
+    @Override
+    public String getName() {
+        return "savedCounter";
+    }
 
-地图能力命令路径：
+    @Override
+    public Codec<Integer> codec() {
+        return Codec.INT;
+    }
 
-```text
-/fpsm map modify <gameType> <mapName> capability <capCommand>
+    @Override
+    public void write(Integer value) {
+        counter = value;
+    }
+
+    @Override
+    public Integer read() {
+        return counter;
+    }
+}
 ```
 
-队伍能力命令路径：
+## 新增命令
 
-```text
-/fpsm map modify <gameType> <mapName> team teams <teamName> capability <capCommand>
-```
-
-## 新增普通命令
-
-监听 `RegisterFPSMCommandEvent`，向 `/fpsm` 根节点添加子命令。
+如果命令是整个 FPSMatch 的功能入口，监听 `RegisterFPSMCommandEvent`。如果命令只服务于某个能力，优先做成能力命令。
 
 ```java
 @SubscribeEvent
 public static void onCommandRegister(RegisterFPSMCommandEvent event) {
     event.addChild(Commands.literal("my_command")
             .executes(context -> {
+                // 这里运行服务端命令逻辑。
                 context.getSource().sendSuccess(() -> Component.literal("ok"), false);
                 return 1;
             }));
-    event.registerHelp("fpsm my_command", "commands.example.my_command.help");
+
+    // 注册帮助文本后，/fpsm help 可以显示该命令。
+    event.registerHelp("fpsm my_command", "commands.my_mod.my_command.help");
 }
 ```
 
 ## 新增网络包
 
-FPSMatch 的网络包注册器通过反射检查 packet 类。每个 packet 必须提供：
+FPSMatch 使用 `NetworkPacketRegister` 注册 packet。每个 packet 类都必须提供三个方法：
 
-| 方法 | 要求 |
-| --- | --- |
-| `static encode(PacketType packet, FriendlyByteBuf buf)` | 静态编码方法 |
-| `static decode(FriendlyByteBuf buf)` | 静态解码方法，返回当前 packet 类型 |
-| `handle(Supplier<NetworkEvent.Context> context)` | 实例处理方法 |
+```java
+public static void encode(MyPacket packet, FriendlyByteBuf buf)
+public static MyPacket decode(FriendlyByteBuf buf)
+public void handle(Supplier<NetworkEvent.Context> context)
+```
 
-S2C packet 类不要直接引用 client-only 类型。客户端执行逻辑应通过 `ClientPacketExecutor` 和 `ClientPacketRegistry` 分发。
-
-发送辅助方法：
+服务端发给客户端：
 
 ```java
 FPSMatch.sendToPlayer(serverPlayer, packet);
-FPSMatch.sendToServer(packet);
-FPSMatch.sendTo(player, packet);
 ```
+
+客户端发给服务端：
+
+```java
+FPSMatch.sendToServer(packet);
+```
+
+S2C packet 不应该直接引用 client-only 类型。客户端执行逻辑应通过 `ClientPacketExecutor` 和 `ClientPacketRegistry` 分发，避免服务端加载客户端类。
 
 ## 新增商店类型
 
-商店类型通常是实现 `INamedType` 的枚举。每个枚举项返回默认 `ShopSlot` 列表。
+商店类型需要实现 `INamedType`。它描述一个商店分类：名称、槽位数量、是否解锁掉落物、默认槽位列表。
 
 ```java
-public enum MyShopType implements INamedType {
-    RIFLE,
-    GRENADE;
+public enum ExampleShopType implements INamedType {
+    RIFLE;
 
     @Override
-    public String getName() {
-        return name().toLowerCase(Locale.ROOT);
+    public int slotCount() {
+        // 这个分类显示多少个槽位。
+        return 9;
+    }
+
+    @Override
+    public boolean dorpUnlock() {
+        // 返回 true 时，掉落物相关解锁逻辑由该分类启用。
+        return false;
     }
 
     @Override
     public ArrayList<ShopSlot> defaultSlots() {
+        // 返回该分类默认出售物品。
         return new ArrayList<>();
     }
 }
 ```
 
-注册和创建：
+注册商店类型：
 
 ```java
-FPSMShop.registerShopType("my_shop", MyShopType.class);
-FPSMShop<MyShopType> shop = FPSMShop.create(MyShopType.class, "red", 800);
+FPSMShop.registerShopType("example_shop", ExampleShopType.class);
 ```
 
-## 新增存档数据
+创建商店实例：
 
-监听 `RegisterFPSMSaveDataEvent`：
+```java
+FPSMShop<ExampleShopType> shop = FPSMShop.create(ExampleShopType.class, "red", 800);
+```
+
+## 新增持久化数据
+
+如果你的地图或系统需要随存档保存，监听 `RegisterFPSMSaveDataEvent`。FPSMatch 会在服务端启动时读取，在服务端停止时保存。
 
 ```java
 @SubscribeEvent
@@ -221,4 +309,4 @@ public static void onDataRegister(RegisterFPSMSaveDataEvent event) {
 }
 ```
 
-服务端启动时，FPSMatch 会发布注册事件并读取所有已注册数据；服务端停止时会保存所有数据。
+`SaveHolder` 的 `Codec` 定义文件格式；load handler 负责把文件数据恢复到运行时；save handler 负责把运行时数据写入数据管理器。

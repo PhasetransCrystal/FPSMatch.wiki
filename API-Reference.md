@@ -1,356 +1,385 @@
 # API 与接口文档
 
-本文整理 FPSMatch 面向开发者的主要 API、接口和数据结构。
+本文按“开发时会怎么用”组织 FPSMatch API。每个条目都说明用途、调用时机和注意事项，而不是只列方法名。
 
 ## `FPSMatch`
 
-主 Mod 类，定义 Mod ID、网络通道、注册流程和发送辅助方法。
+`FPSMatch` 是 Mod 主类。外部开发者最常用的是它的网络发送辅助方法。
 
-| 成员 | 说明 |
-| --- | --- |
-| `MODID` | 固定为 `fpsmatch` |
-| `LOGGER` | FPSMatch 日志器 |
-| `INSTANCE` | Forge `SimpleChannel` |
-| `sendTo(Player player, M message)` | 根据当前端自动发送到服务端或指定服务端玩家 |
-| `sendToPlayer(ServerPlayer player, M message)` | 发送 S2C packet |
-| `sendToServer(M message)` | 发送 C2S packet |
-| `pullGameInfo()` | 客户端请求当前游戏信息 |
+### `MODID`
 
-网络通道：
+值为 `fpsmatch`。注册资源、定位通道或判断依赖时会用到。
 
-| 项 | 值 |
-| --- | --- |
-| Channel | `fpsmatch:main` |
-| Protocol | `1.3.0` |
+### `sendToPlayer(ServerPlayer player, M message)`
+
+从服务端向指定玩家发送 S2C packet。
+
+适合用于：
+
+- 同步 HUD 数据。
+- 同步地图选择界面。
+- 同步商店、队伍、旁观状态。
+
+```java
+FPSMatch.sendToPlayer(serverPlayer, new MySyncPacket(mapName, score));
+```
+
+### `sendToServer(M message)`
+
+从客户端向服务端发送 C2S packet。
+
+适合用于：
+
+- 玩家点击客户端按钮。
+- 玩家提交商店操作。
+- 玩家请求地图详情。
+
+```java
+FPSMatch.sendToServer(new MyActionPacket(mapName));
+```
+
+### `sendTo(Player player, M message)`
+
+根据当前逻辑端自动选择发送方向。服务端玩家会走 S2C，客户端玩家会走 C2S。为了代码可读性，通常更推荐明确使用 `sendToPlayer` 或 `sendToServer`。
 
 ## `FPSMCore`
 
-服务端核心单例。服务端启动后创建，服务端停止时保存数据并关闭地图队伍。
+`FPSMCore` 是服务端运行时核心。它保存地图类型注册表、地图实例集合和数据管理器。
 
-### 生命周期
+### 获取核心实例
 
-| 阶段 | 行为 |
-| --- | --- |
-| ServerStartedEvent | 创建 `FPSMCore`，发布地图注册事件和数据注册事件，读取存档 |
-| ServerStoppingEvent | 保存所有数据，关闭地图队伍 |
-| Server Tick | 调用所有地图的 `mapTick()` |
+```java
+FPSMCore core = FPSMCore.getInstance();
+```
 
-### 查询 API
+`getInstance()` 只能在 FPSMatch 初始化后调用。服务端未启动或核心未初始化时会抛出异常。如果你不确定时机，先调用：
 
-| 方法 | 说明 |
-| --- | --- |
-| `getInstance()` | 获取核心单例，未初始化会抛出异常 |
-| `initialized()` | 判断核心是否已初始化 |
-| `isRegistered(BaseMap map)` | 判断地图实例是否已注册 |
-| `isRegistered(String type)` | 判断地图类型是否已注册 |
-| `isRegistered(String type, String name)` | 判断指定类型和名称的地图是否已注册 |
-| `isInGame(Player player)` | 判断玩家是否在对局中 |
-| `getMapByPlayer(Player player)` | 按玩家查询地图，不包含旁观 |
-| `getMapByPlayerWithSpec(Player player)` | 按玩家查询地图，包含旁观 |
-| `getMapByTypeWithName(String type, String name)` | 按类型和名称查询地图 |
-| `getMapByName(String name)` | 按地图名查询地图 |
-| `getMapByClass(Class<T> clazz)` | 按地图类查询所有实例 |
-| `getMapByPosition(ServerLevel level, BlockPos pos)` | 按坐标查询地图区域 |
-| `getGameTypes()` | 获取已注册游戏类型 |
-| `getMapNames()` | 获取所有地图名 |
-| `getMapNamesWithType(String type)` | 获取指定类型下的地图名 |
-| `getAllMaps()` | 获取全部地图集合 |
+```java
+if (FPSMCore.initialized()) {
+    FPSMCore core = FPSMCore.getInstance();
+}
+```
 
-### 注册 API
+### 查询玩家所在地图
 
-| 方法 | 说明 |
-| --- | --- |
-| `registerGameType(String typeName, Function3<ServerLevel, String, AreaData, BaseMap> map)` | 注册地图类型构造器 |
-| `registerMap(String type, BaseMap map)` | 注册地图实例 |
-| `getPreBuildGame(String mapType)` | 获取地图类型构造器 |
+```java
+BaseMap map = FPSMCore.getInstance().getMapByPlayer(player);
+```
+
+这个方法只会返回普通参赛玩家所在地图，不包含旁观玩家。如果要把旁观也算作“在地图中”，使用：
+
+```java
+BaseMap map = FPSMCore.getInstance().getMapByPlayerWithSpec(player);
+```
+
+### 查询地图实例
+
+按类型和名称查询最精确：
+
+```java
+BaseMap map = FPSMCore.getInstance().getMapByTypeWithName("example_arena", "test_map");
+```
+
+只按名称查询时，多个类型下存在同名地图会有歧义，所以更推荐使用类型和名称。
+
+### 查询位置所在地图
+
+```java
+BaseMap map = FPSMCore.getInstance().getMapByPosition(level, blockPos);
+```
+
+这个方法会检查 `AreaData`，适合在方块交互、实体事件或区域判定中找到当前坐标属于哪张地图。
+
+### 注册地图类型
+
+通常不直接调用 `FPSMCore.registerGameType`，而是监听 `RegisterFPSMapEvent`。事件会在服务端启动期间由 FPSMatch 发布。
+
+```java
+@SubscribeEvent
+public static void onMapRegister(RegisterFPSMapEvent event) {
+    event.registerGameType(ExampleArenaMap.TYPE, ExampleArenaMap::new);
+}
+```
 
 ## `BaseMap`
 
-所有玩法地图的抽象基类。
+`BaseMap` 是玩法地图基类。它封装了对局 tick、胜利判定、队伍、配置、能力、事件发布和客户端同步入口。
 
-### 构造函数
+### `mapTick()` 做了什么
+
+`mapTick()` 是 FPSMatch 调用的固定流程。子类一般不覆盖它。
+
+它会依次处理：
+
+1. 如果地图已开始，检查 `victoryGoal()`。
+2. 调用子类 `tick()`。
+3. tick 所有队伍。
+4. tick 地图能力。
+5. 调用 `syncToClient()`。
+
+因此，玩法逻辑写在 `tick()`，胜利条件写在 `victoryGoal()`，同步逻辑写在 `syncToClient()`。
+
+### `start()`
+
+启动地图并发布 `FPSMapEvent.StartEvent`。该事件可取消。命令 `/fpsm map modify ... debug start` 最终会调用它。
+
+如果你覆盖 `start()`，应保留父类行为：
 
 ```java
-public BaseMap(ServerLevel serverLevel, String mapName, AreaData areaData)
-public BaseMap(ServerLevel serverLevel, String mapName, AreaData areaData, List<Class<? extends MapCapability>> capabilities)
+@Override
+public boolean start() {
+    if (!super.start()) {
+        return false;
+    }
+
+    // 只有事件未取消时才执行自定义启动逻辑。
+    return true;
+}
 ```
 
-### 基础字段
+### `victoryGoal()`
 
-| 字段 | 说明 |
-| --- | --- |
-| `mapName` | 地图实例名称 |
-| `isStart` | 对局是否已开始 |
-| `serverLevel` | 地图所在服务端世界 |
-| `mapTeams` | 队伍管理器 |
-| `settings` | 地图配置项列表 |
-| `capabilities` | 地图能力容器 |
-| `mapArea` | 地图区域 |
+抽象方法。每 tick 检查一次。返回 `true` 时会触发 `victory()`。
 
-### 内置配置项
+适合检查：
 
-| 配置 | 默认值 | 说明 |
-| --- | --- | --- |
-| `minAssistDamageRatio` | `0.25f` | 助攻伤害比例阈值 |
-| `allowJoinInProgress` | `true` | 是否允许中途加入 |
+- 某队分数达到上限。
+- 只剩一个队伍存活。
+- 目标物被完成。
+- 回合时间结束。
 
-### 关键方法
+### `victory()`
 
-| 方法 | 说明 |
-| --- | --- |
-| `mapTick()` | 固定 tick 流程：胜利检查、地图 tick、队伍 tick、能力 tick、客户端同步 |
-| `tick()` | 子类自定义 tick |
-| `syncToClient()` | 子类自定义同步 |
-| `start()` | 发布 `FPSMapEvent.StartEvent`，返回是否未被取消 |
-| `startNewRound()` | 新回合入口 |
-| `handleDeath(DeathContext context)` | 默认设置玩家死亡并增加死亡数 |
-| `resolveDeathItem(ServerPlayer attacker, DamageSource source)` | 默认返回攻击者主手物品 |
-| `victory()` | 发布 `FPSMapEvent.VictoryEvent` |
-| `victoryGoal()` | 抽象胜利条件 |
-| `cleanupMap()` | 发布可取消的 `FPSMapEvent.ClearEvent` |
-| `reset()` | 发布 `FPSMapEvent.ResetEvent` |
-| `addTeam(TeamData data)` | 添加队伍 |
-| `getMapTeams()` | 获取队伍管理器 |
-| `settings()` | 获取所有配置项 |
+发布 `FPSMapEvent.VictoryEvent`。事件中会生成玩家计分板快照和队伍汇总，适合外部统计、奖励、广播和记录结果。
+
+### `handleDeath(DeathContext context)`
+
+处理对局内死亡。默认实现会把死亡玩家标记为死亡并增加死亡数。自定义玩法通常在调用 `super.handleDeath(context)` 后继续处理击杀分、回合状态或复活。
+
+### `cleanupMap()`
+
+清理地图临时状态前发布 `FPSMapEvent.ClearEvent`。该事件可取消。适合清除掉落物、投掷物、临时实体或临时方块。
+
+### `reset()`
+
+重置地图并发布 `FPSMapEvent.ResetEvent`。通常用于回到未开始状态，清理队伍和能力的临时数据。
+
+### `settings()` 和 `addSetting()`
+
+`Setting<T>` 是地图可配置参数。添加到地图后，可以通过命令读取和修改。
+
+```java
+private final Setting<Boolean> allowRespawn = new Setting<>(
+        "allowRespawn",
+        Codec.BOOL,
+        Boolean::parseBoolean,
+        true
+);
+
+public ExampleArenaMap(ServerLevel level, String name, AreaData area) {
+    super(level, name, area);
+
+    // 注册后可通过 settings 命令修改。
+    this.addSetting(allowRespawn);
+}
+```
 
 ## `MapTeams`
 
-地图内队伍管理器。
+`MapTeams` 管理一张地图里的队伍和玩家关系。你通常通过 `BaseMap.getMapTeams()` 获取它。
 
-### 默认行为
+### 获取玩家队伍
 
-构造时会自动创建 `spectator` 队伍，并把地图中心点作为旁观出生点。
+```java
+ServerTeam team = map.getMapTeams().getTeamByPlayer(player);
+```
 
-### `JoinTeamResult`
+如果玩家不在普通队伍中，可能返回 `null`。处理玩家事件时需要先判断。
 
-| 状态 | 说明 |
-| --- | --- |
-| `JOINED` | 加入成功 |
-| `TEAM_NOT_FOUND` | 队伍不存在 |
-| `TEAM_FULL` | 队伍已满 |
-| `NO_AVAILABLE_TEAM` | 没有可加入队伍 |
-| `MID_MATCH_JOIN_DISABLED` | 禁止中途加入 |
-| `CANCELLED` | 加入事件被取消 |
+### 获取指定队伍
 
-### 常用 API
+```java
+ServerTeam red = map.getMapTeams().getTeamByName("red");
+```
 
-| 方法 | 说明 |
-| --- | --- |
-| `tick()` | tick 队伍、同步能力和玩家数据 |
-| `addTeam(TeamData data)` | 添加普通队伍 |
-| `getSpectatorTeam()` | 获取旁观队伍 |
-| `getTeamByName(String team)` | 按名称获取队伍 |
-| `getTeamByPlayer(Player player)` | 获取玩家所在队伍 |
-| `getNormalTeams()` | 获取非旁观队伍 |
-| `getJoinedUUID()` | 获取已加入玩家 UUID |
-| `getSpecPlayers()` | 获取旁观玩家 UUID |
-| `defineSpawnPoint(String teamName, SpawnPointData data)` | 为队伍添加出生点 |
-| `resetSpawnPoints(String teamName)` | 清空指定队伍出生点 |
-| `resetAllSpawnPoints()` | 清空所有队伍出生点 |
-| `randomSpawnPoints()` | 为所有普通队伍分配出生点 |
-| `switchAttackAndDefend(BaseMap map, ServerTeam attackTeam, ServerTeam defendTeam)` | 交换攻防双方数据 |
+队伍名称来自 `TeamData.of("red", 5)` 的第一个参数。
 
-## `BaseTeam`
+### 普通队伍和旁观队伍
 
-队伍基类。服务端使用 `ServerTeam`，客户端使用 `ClientTeam`。
+`getNormalTeams()` 只返回参赛队伍。`getSpectatorTeam()` 返回旁观队伍。FPSMatch 创建 `MapTeams` 时会自动创建 `spectator` 队伍。
 
-| 方法 | 说明 |
-| --- | --- |
-| `join(Player player)` | 发布 `FPSMTeamEvent.JoinEvent`，返回是否未被取消 |
-| `leave(Player player)` | 发布 `FPSMTeamEvent.LeaveEvent`，返回是否未被取消 |
-| `getCapabilityMap()` | 获取队伍能力容器 |
-| `getPlayerLimit()` | 玩家上限 |
-| `getRemainingLimit()` | 剩余人数 |
-| `getScores()` / `setScores(int)` | 队伍分数 |
-| `getFixedName()` | 生成计分板队伍名：`gameType_mapName_teamName` |
-| `getColor()` / `setColor(Vector3f)` | 队伍颜色 |
-| `isSpectator()` / `isNormal()` | 判断队伍类型 |
-| `clean()` | 重置能力、分数和玩家数据 |
+### 出生点
+
+`defineSpawnPoint(teamName, spawnPointData)` 给队伍添加出生点。出生点能力会使用这些数据把玩家传送到合适位置。
+
+```java
+map.getMapTeams().defineSpawnPoint("red", spawnPointData);
+```
+
+## `BaseTeam` 和 `ServerTeam`
+
+`BaseTeam` 是队伍公共基类，`ServerTeam` 是服务端队伍实现。玩法服务端逻辑一般使用 `ServerTeam`。
+
+### 加入和离开
+
+`join(Player player)` 和 `leave(Player player)` 会发布队伍事件。事件被取消时，操作不会成功。
+
+```java
+boolean joined = team.join(player);
+```
+
+### 队伍分数
+
+```java
+team.setScores(team.getScores() + 1);
+```
+
+队伍分数适合表示回合分、目标分或模式分。玩家个人击杀、死亡、伤害等数据在 `PlayerData` 中。
+
+### 队伍能力
+
+```java
+TeamMoneyCapability cap = team.getCapabilityMap().getCapability(TeamMoneyCapability.class);
+```
+
+能力是否存在取决于 `TeamData` 中是否声明，或该能力是否是 original capability。
 
 ## Capability API
 
-### `FPSMCapability<H>`
+能力是 FPSMatch 的可复用功能单元。它可以挂在地图或队伍上。
 
-| 方法 | 说明 |
-| --- | --- |
-| `tick()` | 每 tick 执行 |
-| `init()` | 初始化 |
-| `reset()` | 重置 |
-| `destroy()` | 销毁 |
-| `getHolder()` | 获取能力持有者 |
-| `isImmutable()` | 是否禁止从能力容器移除 |
-| `getName()` | 默认返回类名 |
+### `MapCapability`
 
-### `FPSMCapability.Factory<H, T>`
+地图能力持有者固定为 `BaseMap`。适合读取地图区域、地图状态、地图队伍和地图配置。
 
-| 方法 | 说明 |
-| --- | --- |
-| `isOriginal()` | 是否作为原始能力自动加入 holder |
-| `create(H holder)` | 创建能力实例 |
-| `command()` | 返回可选能力命令 |
+```java
+public class ExampleMapCapability extends MapCapability {
+    public ExampleMapCapability(BaseMap map) {
+        super(map);
+    }
+}
+```
 
-### `FPSMCapabilityManager`
+### `TeamCapability`
 
-| 方法 | 说明 |
-| --- | --- |
-| `register(CapabilityType type, Class<T> capabilityClass, Factory<H, T> factory)` | 注册能力 |
-| `isRegistered(Class<T> capabilityClass)` | 判断能力是否注册 |
-| `getFactory(Class<T> capabilityClass)` | 获取能力工厂 |
-| `createInstance(H holder, Class<T> capabilityClass)` | 为 holder 创建能力实例 |
-| `getRegisteredCapabilities()` | 获取所有能力 |
-| `getRegisteredCapabilities(CapabilityType type)` | 获取指定 MAP 或 TEAM 能力 |
-| `getCapabilityClassByName(String className)` | 按简单类名查找能力 |
-| `createFromNetwork(H holder, String className, FriendlyByteBuf buf)` | 从网络数据创建同步能力 |
+队伍能力持有者固定为 `BaseTeam`。适合处理队伍经济、出生点、装备、限制等功能。
+
+```java
+public class ExampleTeamCapability extends TeamCapability {
+    public ExampleTeamCapability(BaseTeam team) {
+        super(team);
+    }
+}
+```
+
+### `FPSMCapabilityManager.register(...)`
+
+注册能力类型和工厂。未注册的能力无法通过名称反查，也无法从网络数据恢复。
+
+```java
+FPSMCapabilityManager.register(
+        FPSMCapabilityManager.CapabilityType.TEAM,
+        ExampleTeamCapability.class,
+        ExampleTeamCapability::new
+);
+```
 
 ### 内置能力
 
-| 类型 | 能力 |
-| --- | --- |
-| TEAM | `CompensationCapability` |
-| TEAM | `PauseCapability` |
-| TEAM | `SpawnPointCapability` |
-| TEAM | `TeamSwitchRestrictionCapability` |
-| TEAM | `StartKitsCapability` |
-| TEAM | `ShopCapability` |
-| MAP | `DemolitionModeCapability` |
-| MAP | `GameEndTeleportCapability` |
+FPSMatch 默认注册了一些常用能力。它们可以直接用于地图或队伍配置。
 
-## Shop API
+地图能力：
 
-### `FPSMShop<T extends Enum<T> & INamedType>`
+- `DemolitionModeCapability`：爆破模式相关地图状态。
+- `GameEndTeleportCapability`：游戏结束后的传送逻辑。
 
-| 方法 | 说明 |
-| --- | --- |
-| `registerShopType(String typeId, Class<? extends INamedType> typeClass)` | 注册商店类型 |
-| `getRegisteredShopTypes()` | 获取已注册商店类型 ID |
-| `getShopTypeClass(String typeId)` | 根据类型 ID 获取枚举类 |
-| `isShopTypeRegistered(String typeId)` | 判断商店类型是否已注册 |
-| `createWithTypeId(String typeId, String name, int startMoney)` | 按类型 ID 创建商店 |
-| `create(Class<T> enumClass, String name)` | 创建默认 800 金钱商店 |
-| `create(Class<T> enumClass, String name, int startMoney)` | 创建指定初始金钱商店 |
-| `syncShopData()` | 同步全部玩家槽位 |
-| `syncShopMoneyData()` | 同步全部玩家金钱 |
+队伍能力：
 
-### `ShopData<T>`
+- `SpawnPointCapability`：队伍出生点。
+- `ShopCapability`：队伍商店。
+- `PauseCapability`：暂停逻辑。
+- `StartKitsCapability`：开局装备。
+- `CompensationCapability`：经济补偿。
+- `TeamSwitchRestrictionCapability`：换队或换边限制。
 
-保存单个玩家的商店状态：金钱、槽位、购买次数、分组索引等。主要处理购买、退款、金钱上下限和槽位合法性。
+## `FPSMShop`
 
-### `ShopSlot`
+`FPSMShop` 是类型化商店。它把“商店分类枚举”和“玩家商店数据”绑定在一起。
 
-商店槽位，Codec 字段包括：
+### 注册商店类型
 
-| 字段 | 说明 |
-| --- | --- |
-| `ItemStack` | 出售物品 |
-| `defaultCost` | 默认价格 |
-| `maxBuyCount` | 最大购买次数 |
-| `groupId` | 分组 ID |
-| `listenerModule` | 监听模块 |
+```java
+FPSMShop.registerShopType("example_shop", ExampleShopType.class);
+```
+
+类型 ID 用于网络、配置或命令中识别这个商店类型。
+
+### 创建商店
+
+```java
+FPSMShop<ExampleShopType> shop = FPSMShop.create(ExampleShopType.class, "red", 800);
+```
+
+第二个参数是商店名，通常可以和队伍名一致。第三个参数是初始金钱。
+
+### 同步商店数据
+
+- `syncShopData()`：同步槽位、购买状态等完整商店数据。
+- `syncShopMoneyData()`：只同步金钱，适合频繁更新经济时使用。
 
 ## 数据模型
 
 ### `AreaData`
 
-| 字段/方法 | 说明 |
-| --- | --- |
-| `pos1()` | 第一个角点 |
-| `pos2()` | 第二个角点 |
-| `aabb()` | 派生 AABB |
-| `isPlayerInArea(Player player)` | 判断玩家是否在区域内 |
-| `isBlockPosInArea(BlockPos blockPos)` | 判断方块坐标是否在区域内 |
-| `isEntityInArea(Entity entity)` | 判断实体是否在区域内 |
-| `isInArea(Vec3 pos)` | 判断坐标是否在区域内 |
-| `CODEC` | JSON/网络编解码 |
+保存地图区域的两个角点，并派生出 AABB。常用于判断玩家、实体、方块是否在地图内。
+
+常用判断：
+
+```java
+boolean inMap = areaData.isPlayerInArea(player);
+boolean blockInMap = areaData.isBlockPosInArea(pos);
+boolean entityInMap = areaData.isEntityInArea(entity);
+```
 
 ### `PlayerData`
 
-玩家对局统计数据。
+保存玩家对局统计，例如分数、击杀、死亡、助攻、伤害、MVP、爆头击杀和存活状态。
 
-| 字段 | 说明 |
-| --- | --- |
-| `scores` | 分数 |
-| `kills` | 击杀 |
-| `deaths` | 死亡 |
-| `assists` | 助攻 |
-| `damage` | 伤害 |
-| `mvpCount` | MVP 次数 |
-| `isLiving` | 是否存活 |
-| `headshotKills` | 爆头击杀 |
-| `_kills/_deaths/_assists/_damage` | 回合临时字段 |
-| `damageData` | 服务端伤害明细 |
-| `spawnPointsData` | 玩家出生点 |
-| `dirty` | 同步脏标记 |
-
-当 `enableRounds=true` 时，回合内数据写入 `_` 前缀临时字段，回合结束后通过 `saveRoundData()` 合并到基础字段。
+回合制玩法需要注意 `_kills`、`_deaths`、`_assists`、`_damage` 这类临时字段。它们表示回合内数据，调用 `saveRoundData()` 后才合并到总数据。
 
 ### `Setting<T>`
 
-地图配置项。
+保存地图配置项。它同时包含：
 
-| 方法 | 说明 |
-| --- | --- |
-| `get()` | 获取当前值 |
-| `set(T value)` | 设置值 |
-| `getDefaultValue()` | 获取默认值 |
-| `codec()` | 获取 Codec |
-| `getConfigName()` | 获取配置名 |
-| `toJson()` | 编码为 JSON |
-| `fromJson(JsonElement json)` | 从 JSON 解码 |
-| `parse(String value)` | 从命令字符串解析 |
-| `readFromBuf(FriendlyByteBuf buf)` | 网络读取 |
-| `writeToBuf(FriendlyByteBuf buf)` | 网络写入 |
+- 配置名。
+- Codec。
+- 字符串解析器。
+- 默认值。
+- 当前值。
+
+这让同一个配置既能保存到 JSON，也能从命令字符串修改，还能通过网络同步。
 
 ### `SpawnPointData`
 
-| 字段/方法 | 说明 |
-| --- | --- |
-| `getDimension()` | 维度 |
-| `getPosition()` | 坐标 |
-| `getBlockPos()` | 方块坐标 |
-| `getYaw()` | 朝向 yaw |
-| `getPitch()` | 朝向 pitch |
-| `CODEC` | JSON/网络编解码 |
+保存出生点维度、坐标、yaw 和 pitch。它不仅保存位置，也保存玩家出生后的朝向。
 
 ### `TeamData`
 
-队伍定义 record：
-
-```java
-public record TeamData(String name, int limit, List<String> capabilities)
-```
-
-| 工厂方法 | 说明 |
-| --- | --- |
-| `new TeamData(String name, int limit)` | 创建不带能力列表的队伍数据 |
-| `TeamData.of(String name, int limit)` | 创建默认带 `SpawnPointCapability` 的队伍数据 |
-| `TeamData.of(String name, int limit, List<Class<? extends TeamCapability>> capabilities)` | 创建指定能力队伍数据 |
-| `TeamData.of(ServerTeam team)` | 从服务端队伍生成数据 |
-| `TeamData.of(ClientTeam team)` | 从客户端队伍生成数据 |
-| `getCapabilities()` | 把能力类名解析为能力类 |
+用于定义队伍名称、人数上限和队伍能力列表。`TeamData.of("red", 5)` 会默认加入 `SpawnPointCapability`。
 
 ### `DeathContext`
 
-统一死亡上下文。
+死亡结算上下文。它把死亡玩家、攻击者、伤害源、死亡物品和枪械击杀细节统一放在一个对象里。
 
-| 字段/方法 | 说明 |
-| --- | --- |
-| `getDeadPlayer()` | 死亡玩家 |
-| `getAttacker()` / `getAttackerOptional()` | 攻击者 |
-| `getDamageSource()` | 伤害源 |
-| `getDeathItem()` | 死亡武器/物品 |
-| `isGunKill()` | 是否枪杀 |
-| `isHeadShot()` | 是否爆头 |
-| `isPassWall()` | 是否穿墙 |
-| `isPassSmoke()` | 是否穿烟 |
-| `isScopedKill()` | 是否开镜击杀 |
-| `getGunBullet()` | 子弹实体 |
-| `getCreatedTick()` | 上下文创建 tick |
+使用时要注意：
 
-TaCZ 击杀事件到达后，死亡管线会补全枪击细节。
+- `getDeadPlayer()` 一定有值。
+- 攻击者可能为空，优先使用 `getAttackerOptional()`。
+- 枪杀、爆头、穿墙、穿烟等信息只有在对应事件能提供数据时才可靠。
 
 ## 网络包约定
 
-每个 packet 类必须满足：
+FPSMatch 的 packet 类必须有固定方法签名：
 
 ```java
 public static void encode(MyPacket packet, FriendlyByteBuf buf)
@@ -358,11 +387,4 @@ public static MyPacket decode(FriendlyByteBuf buf)
 public void handle(Supplier<NetworkEvent.Context> context)
 ```
 
-注册器会检查：
-
-1. `encode` 必须是静态方法。
-2. `decode` 必须是静态方法。
-3. `decode` 返回值必须是当前 packet 类型。
-4. `handle` 必须存在。
-
-S2C packet 需要避免直接引用 client-only 类型，专用客户端逻辑应放入客户端 packet registrar。
+`NetworkPacketRegister` 会在注册时检查这些方法。如果签名不匹配，注册会失败并抛出异常。

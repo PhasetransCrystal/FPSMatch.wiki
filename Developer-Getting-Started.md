@@ -1,77 +1,12 @@
 # 从零开始：开发者教程
 
-本文面向想基于 FPSMatch 开发新竞技 FPS 玩法的开发者。你不需要先理解 FPSMatch 全部源码，但需要熟悉 Forge 1.20.1、Java 21、Gradle 和 Minecraft 服务端/客户端分离模型。
+本文只说明“如何在自己的 Forge 模组中依赖 FPSMatch，并注册一个最小地图类型”。如果你只是使用 FPSMatch 做玩法扩展，只需要关注依赖配置、地图注册和运行时扩展点。
 
-## 1. 环境准备
+## 1. 添加 FPSMatch 依赖
 
-安装以下工具：
+FPSMatch 可以从 Modrinth Maven 或 CurseForge Maven 引入。二选一即可。
 
-| 工具 | 要求 |
-| --- | --- |
-| JDK | Java 21 |
-| IDE | IntelliJ IDEA 或 Eclipse |
-| Gradle | 使用项目自带 wrapper 即可 |
-| Minecraft | 1.20.1 |
-| Forge | 47.3.11 |
-
-FPSMatch 自身使用 `net.neoforged.moddev.legacyforge` 构建，开发运行任务由 `legacyForge.runs` 提供。
-
-## 2. 获取 FPSMatch 源码
-
-```bash
-git clone https://github.com/SSOrangeCATY/FPSMatch.git
-cd FPSMatch
-```
-
-如果你是在 BlockOffensive 工作区中开发，FPSMatch 位于：
-
-```text
-FPSMatch/
-```
-
-## 3. 导入 IDE
-
-### IntelliJ IDEA
-
-1. 选择 `Open`。
-2. 打开 `FPSMatch` 目录。
-3. 等待 Gradle 同步完成。
-4. 使用 Gradle 面板运行 `runClient`、`runServer`、`runGameTestServer` 或 `runData`。
-
-### Eclipse
-
-仓库包含 `.eclipse/configurations` 下的启动配置，可用于客户端、服务端、数据生成和测试服务端。
-
-## 4. 本地运行
-
-在 FPSMatch 根目录运行：
-
-```bash
-./gradlew runClient
-```
-
-Windows PowerShell 可运行：
-
-```powershell
-.\gradlew.bat runClient
-```
-
-常用任务：
-
-| 任务 | 用途 |
-| --- | --- |
-| `runClient` | 启动开发客户端 |
-| `runServer` | 启动开发服务端，自动带 `--nogui` |
-| `runGameTestServer` | 启动 GameTest 服务端 |
-| `runData` | 运行数据生成 |
-| `build` | 编译并打包 jar |
-| `sourcesJar` | 打包源码 jar |
-
-## 5. 在自己的模组中依赖 FPSMatch
-
-FPSMatch 可从 Modrinth Maven 或 CurseForge Maven 拉取。
-
-### Modrinth Maven
+### 使用 Modrinth Maven
 
 ```gradle
 repositories {
@@ -86,7 +21,7 @@ dependencies {
 }
 ```
 
-### CurseForge Maven
+### 使用 CurseForge Maven
 
 ```gradle
 repositories {
@@ -101,27 +36,29 @@ dependencies {
 }
 ```
 
-如果你使用源码构建或私有 Maven 发布产物，坐标为：
+### 使用本地或私有 Maven
+
+如果你把 FPSMatch 发布到了自己的 Maven，可使用它的 Gradle 坐标：
 
 ```gradle
 dependencies {
-    modImplementation "com.phasetranscrystal:fpsmatch:<FPSMatch版本>"
+    modImplementation "com.phasetranscrystal:fpsmatch:<version>"
 }
 ```
 
-## 6. 创建第一个地图类型
+`<version>` 替换为你实际发布的 FPSMatch 版本。
 
-FPSMatch 的玩法入口是 `BaseMap`。一个最小地图类型需要：
+## 2. 创建最小地图类
 
-1. 继承 `BaseMap`。
-2. 实现 `getGameType()`。
-3. 实现 `victoryGoal()`。
-4. 在构造函数中添加队伍。
-5. 监听 `RegisterFPSMapEvent` 注册类型。
+FPSMatch 的玩法核心是 `BaseMap`。每个可运行对局都应该是一个 `BaseMap` 子类。
+
+最小地图类需要做三件事：
+
+1. 调用 `super(serverLevel, mapName, areaData)` 初始化地图基础数据。
+2. 添加至少一个普通队伍。
+3. 实现地图类型 ID 和胜利条件。
 
 ```java
-package com.example.examplefps.map;
-
 import com.phasetranscrystal.fpsmatch.core.data.AreaData;
 import com.phasetranscrystal.fpsmatch.core.map.BaseMap;
 import com.phasetranscrystal.fpsmatch.core.team.TeamData;
@@ -132,104 +69,160 @@ public class ExampleArenaMap extends BaseMap {
 
     public ExampleArenaMap(ServerLevel serverLevel, String mapName, AreaData areaData) {
         super(serverLevel, mapName, areaData);
+
+        // 创建两个普通队伍。第二个参数是队伍人数上限。
         this.addTeam(TeamData.of("red", 5));
         this.addTeam(TeamData.of("blue", 5));
     }
 
     @Override
     public String getGameType() {
+        // 这个字符串就是 /fpsm map create 使用的 gameType。
         return TYPE;
     }
 
     @Override
     public boolean victoryGoal() {
+        // 返回 true 时，BaseMap.mapTick() 会触发 victory()。
+        // 最小示例先不设置胜利条件。
         return false;
     }
 }
 ```
 
-注册地图类型：
+## 3. 注册地图类型
+
+地图类型需要通过 `RegisterFPSMapEvent` 注册。注册后，FPSMatch 才知道如何根据 `gameType` 创建你的地图实例。
 
 ```java
-package com.example.examplefps.map;
-
-import com.example.examplefps.ExampleFPS;
 import com.phasetranscrystal.fpsmatch.common.event.register.RegisterFPSMapEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-@Mod.EventBusSubscriber(modid = ExampleFPS.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
+@Mod.EventBusSubscriber(modid = MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class ExampleMapRegister {
     @SubscribeEvent
     public static void onMapRegister(RegisterFPSMapEvent event) {
+        // TYPE 对应地图类型 ID，ExampleArenaMap::new 对应地图构造器。
         event.registerGameType(ExampleArenaMap.TYPE, ExampleArenaMap::new);
     }
 }
 ```
 
-## 7. 创建地图实例
+这里的 `MODID` 应替换为你的模组 ID 常量。
 
-进入游戏后使用管理员权限执行：
+## 4. 创建地图实例
+
+进入游戏后，用 `/fpsm map create` 创建地图实例：
 
 ```text
-/fpsm map create example_arena test_map ~ ~ ~10 ~10 ~10
+/fpsm map create example_arena test_map ~ ~ ~ ~10 ~10 ~10
 ```
 
-命令参数含义：
+参数说明：
 
-| 参数 | 说明 |
-| --- | --- |
-| `example_arena` | `getGameType()` 返回的地图类型 |
-| `test_map` | 地图实例名称 |
-| `from` | 地图区域第一个角点 |
-| `to` | 地图区域第二个角点 |
+- `example_arena`：地图类型 ID，对应 `ExampleArenaMap.TYPE`。
+- `test_map`：地图实例名称，同一地图类型下不能重复。
+- 第一个坐标：地图区域的第一个角点。
+- 第二个坐标：地图区域的第二个角点。
 
-## 8. 加入队伍并启动地图
+地图区域由 `AreaData` 保存。FPSMatch 会用这个区域判断玩家、实体或方块是否位于地图内。
+
+## 5. 加入地图并启动
+
+让当前玩家加入地图：
 
 ```text
 /fpsm map modify example_arena test_map team join @s
+```
+
+启动地图：
+
+```text
 /fpsm map modify example_arena test_map debug start
 ```
 
-常用调试动作：
+`debug start` 会调用 `BaseMap.start()`。如果没有事件取消，地图会进入开始状态。
 
-| 动作 | 命令 |
-| --- | --- |
-| 启动 | `/fpsm map modify <gameType> <mapName> debug start` |
-| 重置 | `/fpsm map modify <gameType> <mapName> debug reset` |
-| 新回合 | `/fpsm map modify <gameType> <mapName> debug new_round` |
-| 清理地图 | `/fpsm map modify <gameType> <mapName> debug cleanup` |
-| 切换调试显示 | `/fpsm map modify <gameType> <mapName> debug switch` |
+## 6. 添加胜利条件
 
-## 9. 保存和加载地图数据
-
-如果你的地图类型需要持久化，需要提供 `Codec`，并在 `RegisterFPSMSaveDataEvent` 中注册。`SaveHolder` 的保存回调接收 `FPSMDataManager`，通常在回调中把当前运行时地图集合写入数据管理器；最小教程可以先参考 BlockOffensive 的 `CSGameMap.CODEC` 和 `CSDeathMatchMap.CODEC` 实现。
+`victoryGoal()` 每 tick 都会被 `BaseMap.mapTick()` 调用。你可以在这里检查队伍分数、存活人数、时间限制或目标状态。
 
 ```java
-@SubscribeEvent
-public static void onDataRegister(RegisterFPSMSaveDataEvent event) {
-    event.registerData(ExampleArenaMap.class, "ExampleArenaMaps",
-            new SaveHolder.Builder<>(ExampleArenaMap.CODEC)
-                    .withLoadHandler(ExampleArenaMap::load)
-                    .withSaveHandler(ExampleArenaMap::saveAll)
-                    .build()
-    );
+@Override
+public boolean victoryGoal() {
+    ServerTeam red = this.getMapTeams().getTeamByName("red");
+    ServerTeam blue = this.getMapTeams().getTeamByName("blue");
+
+    // 示例：任意队伍达到 10 分后结束地图。
+    return red.getScores() >= 10 || blue.getScores() >= 10;
 }
 ```
 
-真实示例可参考 BlockOffensive 的 `MapRegister`：它注册了 `cs`、`csdm` 两种地图类型，并把 `CSGameMap`、`CSDeathMatchMap` 接入 FPSMatch 的数据管理器。
+如果 `victoryGoal()` 返回 `true`，FPSMatch 会调用 `victory()` 并发布 `FPSMapEvent.VictoryEvent`。
 
-## 10. 开发顺序建议
+## 7. 处理玩家死亡
 
-推荐按以下顺序实现玩法：
+FPSMatch 会把对局内死亡信息包装成 `DeathContext`。自定义玩法通常需要覆盖 `handleDeath` 来处理分数、回合状态或复活逻辑。
 
-1. 最小 `BaseMap` 子类。
-2. 地图类型注册。
-3. 两个基础队伍和出生点。
-4. `start()`、`reset()`、`victoryGoal()`。
-5. 玩家死亡处理 `handleDeath(DeathContext context)`。
-6. 计分板和 HUD 同步。
-7. 商店和经济。
-8. 自定义命令、网络包、KubeJS 或 Bukkit 事件桥。
+```java
+@Override
+public void handleDeath(DeathContext context) {
+    super.handleDeath(context);
 
-先让一个最小地图能创建、加入、启动和重置，再逐步叠加能力系统和商店系统。
+    // 死亡玩家一定存在。
+    ServerPlayer deadPlayer = context.getDeadPlayer();
+
+    // 攻击者可能不存在，例如摔落、虚空或环境伤害。
+    context.getAttackerOptional().ifPresent(attacker -> {
+        ServerTeam attackerTeam = this.getMapTeams().getTeamByPlayer(attacker);
+        attackerTeam.setScores(attackerTeam.getScores() + 1);
+    });
+}
+```
+
+`DeathContext` 还会携带枪杀、爆头、穿墙、穿烟、开镜击杀等信息。是否有这些信息取决于实际伤害来源和兼容事件。
+
+## 8. 添加地图配置项
+
+如果你的地图需要可调参数，可以使用 `Setting<T>`。配置项可以通过命令读取和修改。
+
+```java
+private final Setting<Integer> scoreLimit = new Setting<>(
+        "scoreLimit",
+        Codec.INT,
+        Integer::parseInt,
+        10
+);
+
+public ExampleArenaMap(ServerLevel serverLevel, String mapName, AreaData areaData) {
+    super(serverLevel, mapName, areaData);
+    this.addTeam(TeamData.of("red", 5));
+    this.addTeam(TeamData.of("blue", 5));
+
+    // 注册后即可通过 /fpsm map modify ... settings 操作。
+    this.addSetting(scoreLimit);
+}
+
+@Override
+public boolean victoryGoal() {
+    return this.getMapTeams().getNormalTeams().stream()
+            .anyMatch(team -> team.getScores() >= scoreLimit.get());
+}
+```
+
+修改配置：
+
+```text
+/fpsm map modify example_arena test_map settings set scoreLimit 15
+```
+
+## 9. 下一步
+
+最小地图跑通后，再继续接入：
+
+- `MapCapability`：地图级可复用功能。
+- `TeamCapability`：队伍级可复用功能。
+- `FPSMShop`：经济和购买系统。
+- `FPSMapEvent`：对局事件监听。
+- 自定义 packet：同步额外客户端数据。

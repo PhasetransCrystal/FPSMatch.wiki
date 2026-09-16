@@ -3,4 +3,6 @@
 * [扩展指南](Extension-Guide)
 * [API 与接口文档](API-Reference)
 * [命令与地图制作](Commands-and-Map-Tools)
+* [镜头系统](Camera-System)
+* [世界沙盘编辑器设计](World-Sandbox-Editor)
 * [事件参考](Events)

@@ -8,7 +8,9 @@ FPSMatch 是 Minecraft 1.20.1 Forge 的 FPS 对局框架库。它负责提供地
 2. [扩展指南](Extension-Guide)
 3. [API 与接口文档](API-Reference)
 4. [命令与地图制作](Commands-and-Map-Tools)
-5. [事件参考](Events)
+5. [镜头系统](Camera-System)
+6. [世界沙盘编辑器设计](World-Sandbox-Editor)
+7. [事件参考](Events)
 
 ## 你需要先理解的概念
 
@@ -35,8 +37,8 @@ FPSMatch 通过 Forge EventBus 暴露注册、地图生命周期、玩家对局�
 ## 适用版本
 
 - Minecraft：1.20.1
-- Forge：47.3.11
-- Java：21
+- Forge：47.4.10
+- Java：17
 - FPSMatch：1.2.5 或兼容的 1.3.x 开发版本
 
 ## 最小接入流程

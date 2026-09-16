@@ -63,13 +63,13 @@ if (FPSMCore.initialized()) {
 ### 查询玩家所在地图
 
 ```java
-BaseMap map = FPSMCore.getInstance().getMapByPlayer(player);
+Optional<BaseMap> map = FPSMCore.getInstance().getMapByPlayer(player);
 ```
 
 这个方法只会返回普通参赛玩家所在地图，不包含旁观玩家。如果要把旁观也算作“在地图中”，使用：
 
 ```java
-BaseMap map = FPSMCore.getInstance().getMapByPlayerWithSpec(player);
+Optional<BaseMap> map = FPSMCore.getInstance().getMapByPlayerWithSpec(player);
 ```
 
 ### 查询地图实例
@@ -77,7 +77,8 @@ BaseMap map = FPSMCore.getInstance().getMapByPlayerWithSpec(player);
 按类型和名称查询最精确：
 
 ```java
-BaseMap map = FPSMCore.getInstance().getMapByTypeWithName("example_arena", "test_map");
+Optional<BaseMap> map = FPSMCore.getInstance()
+        .getMapByTypeWithName("example_arena", "test_map");
 ```
 
 只按名称查询时，多个类型下存在同名地图会有歧义，所以更推荐使用类型和名称。
@@ -85,7 +86,7 @@ BaseMap map = FPSMCore.getInstance().getMapByTypeWithName("example_arena", "test
 ### 查询位置所在地图
 
 ```java
-BaseMap map = FPSMCore.getInstance().getMapByPosition(level, blockPos);
+Optional<BaseMap> map = FPSMCore.getInstance().getMapByPosition(level, blockPos);
 ```
 
 这个方法会检查 `AreaData`，适合在方块交互、实体事件或区域判定中找到当前坐标属于哪张地图。
@@ -168,19 +169,16 @@ public boolean start() {
 
 `Setting<T>` 是地图可配置参数。添加到地图后，可以通过命令读取和修改。
 
+内置基础类型优先通过 `BaseMap.addSetting(category, name, defaultValue)` 或 `Setting.of(...)` 创建，这两种方式会提供正确的字符串解析器。
+
 ```java
-private final Setting<Boolean> allowRespawn = new Setting<>(
-        "allowRespawn",
-        Codec.BOOL,
-        Boolean::parseBoolean,
-        true
-);
+private final Setting<Boolean> allowRespawn;
 
 public ExampleArenaMap(ServerLevel level, String name, AreaData area) {
     super(level, name, area);
 
-    // 注册后可通过 settings 命令修改。
-    this.addSetting(allowRespawn);
+    // 分类、配置名和默认值；注册后可通过 settings 命令修改。
+    this.allowRespawn = this.addSetting("player", "allowRespawn", true);
 }
 ```
 
@@ -191,15 +189,15 @@ public ExampleArenaMap(ServerLevel level, String name, AreaData area) {
 ### 获取玩家队伍
 
 ```java
-ServerTeam team = map.getMapTeams().getTeamByPlayer(player);
+Optional<ServerTeam> team = map.getMapTeams().getTeamByPlayer(player);
 ```
 
-如果玩家不在普通队伍中，可能返回 `null`。处理玩家事件时需要先判断。
+返回值是 `Optional<ServerTeam>`。当前实现也会查找旁观队伍；只处理参赛队伍时还应检查 `team.isNormal()`。
 
 ### 获取指定队伍
 
 ```java
-ServerTeam red = map.getMapTeams().getTeamByName("red");
+Optional<ServerTeam> red = map.getMapTeams().getTeamByName("red");
 ```
 
 队伍名称来自 `TeamData.of("red", 5)` 的第一个参数。
@@ -239,10 +237,10 @@ team.setScores(team.getScores() + 1);
 ### 队伍能力
 
 ```java
-TeamMoneyCapability cap = team.getCapabilityMap().getCapability(TeamMoneyCapability.class);
+Optional<TeamMoneyCapability> cap = team.getCapabilityMap().get(TeamMoneyCapability.class);
 ```
 
-能力是否存在取决于 `TeamData` 中是否声明，或该能力是否是 original capability。
+能力是否存在取决于 `TeamData` 中是否声明，或该能力是否是 original capability。需要时也可以调用 `getOrCreate(...)`，但能力类必须先在 `FPSMCapabilityManager` 注册。
 
 ## Capability API
 
@@ -358,6 +356,8 @@ boolean entityInMap = areaData.isEntityInArea(entity);
 - 当前值。
 
 这让同一个配置既能保存到 JSON，也能从命令字符串修改，还能通过网络同步。
+
+直接调用构造器时，带解析器的重载顺序是 `name, codec, defaultValue, parser`；内置数值、布尔值和字符串类型通常无需直接调用构造器。
 
 ### `SpawnPointData`
 

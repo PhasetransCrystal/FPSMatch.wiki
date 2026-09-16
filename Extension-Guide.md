@@ -40,8 +40,8 @@ public void handleDeath(DeathContext context) {
 
     // 攻击者可能为空，处理前先判断。
     context.getAttackerOptional().ifPresent(attacker -> {
-        ServerTeam team = this.getMapTeams().getTeamByPlayer(attacker);
-        team.setScores(team.getScores() + 1);
+        this.getMapTeams().getTeamByPlayer(attacker).ifPresent(team ->
+                team.setScores(team.getScores() + 1));
     });
 }
 ```

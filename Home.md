@@ -38,8 +38,9 @@ FPSMatch 通过 Forge EventBus 暴露注册、地图生命周期、玩家对局�
 
 - Minecraft：1.20.1
 - Forge：47.4.10
-- Java：17
-- FPSMatch：1.2.5 或兼容的 1.3.x 开发版本
+- Java：运行与源码目标为 17；从源码完整构建还需要可用的 Java 21 toolchain
+- Gradle Wrapper：8.14.5
+- FPSMatch：1.3.0 snapshot
 
 ## 最小接入流程
 

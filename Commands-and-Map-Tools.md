@@ -163,6 +163,15 @@ FPSMatch 的主命令是 `/fpsm`。`/fpsm` 与 `/fpsm help` 对普通玩家开�
 
 `save` 把当前配置写入持久化数据。`load` 从已保存数据恢复配置。
 
+### 重置配置
+
+```text
+/fpsm map modify <gameType> <mapName> settings reset <setting>
+/fpsm map modify <gameType> <mapName> settings reset all
+```
+
+前者只恢复一个配置项的默认值，后者恢复该地图全部设置项的默认值。两者只改运行时值；要持久化修改仍需再执行 `settings save`。
+
 ## 能力命令
 
 能力可以提供自己的命令分支。FPSMatch 会根据能力类型把它挂到不同位置。
